@@ -31,8 +31,8 @@ from threading import Thread
 from time import sleep, time
 from typing import TYPE_CHECKING
 
-import paramiko
 import Xlib.support.connect as xlib_connect
+import paramiko
 from bscearth.utils.date import date2str
 from paramiko import ProxyCommand, SFTPError
 from paramiko.agent import Agent
@@ -765,7 +765,7 @@ class ParamikoPlatform(Platform):
             with suppress(Exception):
                 os.remove(file_path)
             # FIXME: Huh, probably a bug here? See unit/test_paramiko_platform function test_get_file_errors
-            if str(e) in "Garbage":
+            if "garbage" in str(e).lower():
                 if not ignore_log:
                     Log.printlog(f"File {filename} seems to no exists (skipping)", 5004)
             if must_exist:
@@ -796,7 +796,7 @@ class ParamikoPlatform(Platform):
             Log.error(
                 f"Could not remove file {str(remote_file)}, something went wrong with the platform", 6004, str(e),
             )
-            if str(e).lower().find("garbage") != -1:
+            if "garbage" in str(e).lower():
                 raise AutosubmitCritical(
                     "Wrong User or invalid .ssh/config. Or invalid user in the definition of PLATFORMS in "
                     "YAML or public key not set ", 7051, str(e),
@@ -810,17 +810,18 @@ class ParamikoPlatform(Platform):
         :param dest: destination name
         :param must_exist: ignore if file exist or not
         """
+        src_path = ""
         path_root = self.files_path
         try:
-            src_path = path_root / src
+            src_path = str(path_root / src)
             dest_path = str(path_root / dest)
             try:
                 self._ftpChannel.stat(dest_path)
             except OSError:
-                self._ftpChannel.rename(str(src_path), dest_path)
+                self._ftpChannel.rename(src_path, dest_path)
             return True
         except OSError as e:
-            if str(e) in "Garbage":
+            if "garbage" in str(e).lower():
                 raise AutosubmitError(
                     f"File {src_path} does not exist, something went "
                     f"wrong with the platform",
@@ -835,7 +836,7 @@ class ParamikoPlatform(Platform):
                 Log.debug(f"File {path_root} does not exist ")
                 return False
         except Exception as e:
-            if str(e) in "Garbage":
+            if "garbage" in str(e).lower():
                 raise AutosubmitError(
                     f"File {src_path} does not exist", 6004, str(e)
                 )
@@ -863,16 +864,13 @@ class ParamikoPlatform(Platform):
         return self.get_ssh_output()
 
     def submit_multiple_jobs(
-        self, script_names: dict[str, "JobPackageBase"]
-    ) -> list[int]:
+        self, script_names: tuple[str, dict[str, 'JobPackageBase']]
+    ) -> list[str] | list[int]:
         """Submit multiple scripts to the platform.
 
-        :param script_names: Script filenames to submit on the remote
-            platform.
-        :raises AutosubmitError: If the submission command fails or no submit
-            output can be parsed.
-        :raises AutosubmitCritical: If Slurm reports a critical submission
-            failure.
+        :param script_names: Script filenames to submit on the remote platform.
+        :raises AutosubmitError: If the submission command fails or no submit output can be parsed.
+        :raises AutosubmitCritical: If Slurm reports a critical submission failure.
         :return: Submitted Slurm job identifiers in submission order.
         """
 
@@ -893,11 +891,11 @@ class ParamikoPlatform(Platform):
         # Fallback to retrieving job IDs by script names if they cannot be parsed from the submission output or if the number of parsed IDs does not match the number of submitted scripts
         # This should be a rare case, and it is expected that most platforms will return the job IDs directly in the submission output, but this is a safeguard to ensure we can still track the submitted jobs even if the output format is not as expected.
         if not jobs_ids or len(jobs_ids) != len(script_names):
-            candidate_to_cancel = set(jobs_ids) if jobs_ids else set()
+            candidate_to_cancel = jobs_ids if jobs_ids else list()
             jobs_ids = self.get_submitted_jobs_by_name(script_names)
             if not jobs_ids or len(jobs_ids) != len(script_names):
                 # Avoid having not tracked jobs if everything goes wrong
-                self.cancel_jobs(list(candidate_to_cancel | set(jobs_ids or [])))
+                self.cancel_jobs(candidate_to_cancel + (jobs_ids or []))
                 raise AutosubmitError(
                     "Failed to retrieve job IDs for submitted jobs. Submission output: "
                     f"{self.get_ssh_output()}",
@@ -1694,7 +1692,7 @@ class ParamikoPlatform(Platform):
             self._record_transport_failure()
             raise AutosubmitError(f"I/O issues: {str(e)}", 6016)
 
-    def get_multi_submit_cmd(self, job_scripts: dict) -> str:
+    def get_multi_submit_cmd(self, job_scripts: tuple[str, dict[str, 'JobPackageBase']]) -> str:
         """Gets command to submit all the current active jobs on HPC
 
         :param job_scripts: dict of job names and their info (export, x11_options)
@@ -1810,7 +1808,7 @@ class ParamikoPlatform(Platform):
             f"ps -o stat= -p {job_id} 2>/dev/null | grep -qv '^Z' && echo 0 || echo 1"
         )
 
-    def get_submitted_job_id(self, output: str, x11: bool = False) -> list[str] | list[int] | int:
+    def get_submitted_job_id(self, output: str, x11: bool = False) -> list[str] | list[int]:
         """Parses the output of the submit command to get the job ID.
 
         :param output: output of the submit command.
@@ -2057,7 +2055,7 @@ class ParamikoPlatform(Platform):
         """Updates commands for this platform. """
         # pragma: no cover
 
-    def _check_and_cancel_duplicated_job_names(self, scripts_to_submit: dict) -> None:
+    def _check_and_cancel_duplicated_job_names(self, scripts_to_submit: tuple[str, dict[str, 'JobPackageBase']]) -> None:
         """Check for duplicated job names in the submitted packages.
 
         :param scripts_to_submit: Package script names and their info.
@@ -2162,13 +2160,13 @@ class ParamikoPlatform(Platform):
         raise NotImplementedError  # pragma: no cover
 
     def process_ready_jobs(
-        self, scripts_to_submit: dict[str, "JobPackageBase"]
+        self, scripts_to_submit: tuple[str, dict[str, 'JobPackageBase']]
     ) -> None:
         """Retrieve multiple jobs identifiers.
 
         :param scripts_to_submit: Dictionary with (id => Job package) pairs to be processed.
         """
-        jobs_id: list[int] = self.submit_multiple_jobs(scripts_to_submit)
+        jobs_id: list[str] | list[int] = self.submit_multiple_jobs(scripts_to_submit)
         for jobid_index, package in enumerate(scripts_to_submit.values()):
             current_package_id = int(jobs_id[jobid_index])
             package.process_jobs_to_submit(current_package_id)

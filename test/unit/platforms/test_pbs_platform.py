@@ -20,6 +20,7 @@
 from collections import OrderedDict
 
 import pytest
+from pathlib import Path
 
 from autosubmit.job.job import Job
 from autosubmit.job.job_common import Status
@@ -47,8 +48,8 @@ def test_properties(platform):
         'hyperthreading': True,
         'type': 'SuperPBS',
         'scratch': '/scratch/1',
-        'project_dir': '/proj1',
-        'root_dir': '/root_1',
+        'project_dir': Path('/proj1'),
+        'root_dir': Path('/root_1'),
         'partition': 'inter',
         'queue': 'prio1'
     }
